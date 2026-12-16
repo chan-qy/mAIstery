@@ -17,12 +17,7 @@ mAIstery is a browser-based fantasy murder mystery where players explore a case,
 
 ## 4. Setup Instructions
 
-1. Clone the public repository (replace `<your-username>` with your GitHub username):
-
-   ```powershell
-   git clone https://github.com/<your-username>/mAIstery.git
-   cd mAIstery
-   ```
+1. Clone the public repository
 
 2. Create and activate a virtual environment:
 
