@@ -6,7 +6,9 @@ OPENING_MESSAGE = (
     "door locked itself when the last person pulled it shut. Three details stand "
     "out: a torn ledger page on the desk, an overturned cider cup with a "
     "blue-black stain, and a muddy print in the service passage. The watch arrives "
-    "at sunset. Investigate one of these leads or question a suspect before then."
+    "at sunset. The three people under suspicion are Elara Voss, the inn's "
+    "apothecary; Bram Coalhand, a caravan guard; and Pip Thistlewick, a musician. "
+    "Investigate one of these leads or question a suspect before then."
 )
 
 SUSPECTS = [

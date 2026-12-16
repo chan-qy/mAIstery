@@ -1,6 +1,7 @@
 """mAIstery: an AI-assisted fantasy murder mystery starter app."""
 
 import os
+import json
 import re
 from copy import deepcopy
 
@@ -31,6 +32,10 @@ Never claim that a clue was found unless the application says it was discovered.
 Never narrate the player tasting, licking, eating, drinking, or swallowing evidence.
 Treat unknown substances as potentially dangerous and redirect the player to a
 safe visual inspection without touching or consuming the evidence.
+If the player asks for something unrelated to the case, respond briefly in the
+voice of the narrator or a character, stay within established case facts, and
+redirect them toward an available investigation. Do not use a repetitive generic
+error line, answer unrelated real-world questions, or invent a new clue or scene.
 Maintain each suspect's stated alibi and distinguish confirmed evidence from
 rumor. The records-room door has an automatic spring latch; it is not a sealed
 room. Nightglass is a fictional fantasy poison, not a real substance.
@@ -48,6 +53,26 @@ Oren's borrowed lyric folio. Before that clue is found, do not reveal the trip.
 Only refer to investigation leads listed as unlocked in the case context. Do not
 reveal or hint at locked leads before the player discovers the clue that unlocks
 them.
+"""
+
+# Classify free-form player input by intent instead of matching preset sentences.
+INTENT_CLASSIFIER_PROMPT = """Classify the player's message by its meaning, not by matching exact phrases.
+Choose exactly one intent:
+- recap: the player wants a summary of what they have learned or discovered so far.
+- investigate: the player wants to inspect, search, follow, or act on an available lead.
+- question_suspect: the player wants to speak to or ask something of a suspect.
+- suspect_list: the player asks who the suspects are or wants to identify them.
+- accuse: the player is making a suspect accusation.
+- clarify: the action is ambiguous but appears related to the case.
+- out_of_scope: the message is unrelated to this murder mystery, such as asking for
+  general trivia, unrelated advice, or help with a different task.
+
+Do not classify a recap as an investigation just because it mentions a clue or suspect.
+Questions asking who is involved, who the suspects are, or for a suspect list are suspect_list.
+Clearly distinguish unrelated requests (out_of_scope) from vague case actions (clarify).
+For question_suspect or accuse, return the exact suspect name from the case list when clear;
+otherwise return null. Return only a JSON object with keys "intent" and "suspect".
+Example: {"intent":"recap","suspect":null}
 """
 
 API_KEY = os.getenv("GROQ_API_KEY")
@@ -117,25 +142,35 @@ def discover_clue(action, state):
     return None
 
 
-# Add a suspect's prepared statement after the player asks about them.
-def record_suspect_question(action, state):
-    lowered = action.casefold()
-    question_cues = (
-        "question", "ask", "interrogate", "where", "alibi", "what were",
-        "what was", "what did", "did you", "were you", "tell me", "why did",
-    )
-    if not any(cue in lowered for cue in question_cues):
-        return
-    for suspect in SUSPECTS:
-        if suspect["name"].casefold() in lowered and suspect["name"] not in state["questioned_suspects"]:
-            state["questioned_suspects"].append(suspect["name"])
-            state["known_facts"].append(
-                f"{suspect['name']}'s statement: {suspect['role']}"
-            )
+# Add the selected suspect's prepared statement to the player's case notes.
+def record_suspect_question(suspect_name, state):
+    suspect = next((person for person in SUSPECTS if person["name"] == suspect_name), None)
+    if suspect and suspect_name not in state["questioned_suspects"]:
+        state["questioned_suspects"].append(suspect_name)
+        state["known_facts"].append(
+            f"{suspect['name']}'s statement: {suspect['role']}"
+        )
 
 
-# Redirect unclear or out-of-scope text without asking the model to invent a scene.
-def unexpected_action_reply(action, state):
+# Format a recap from the facts recorded in the current game state.
+def known_facts_reply(state):
+    if not state["known_facts"]:
+        available = [
+            lead["label"] for lead in INVESTIGATION_LEADS
+            if lead["id"] in state["unlocked_leads"]
+        ]
+        return (
+            "Your case notes are empty so far. You can start with these leads: "
+            + "; ".join(available)
+            + "."
+        )
+
+    facts = "\n".join(f"- {fact}" for fact in state["known_facts"])
+    return f"Here's what you've learned so far:\n{facts}"
+
+
+# Prevent unsafe attempts to consume evidence before processing player intent.
+def unsafe_action_reply(action):
     lowered = action.casefold()
     unsafe_evidence_action = re.search(
         r"\b(lick(?:s|ed|ing)?|tast(?:e|es|ed|ing)|drink(?:s|ing)?|"
@@ -158,55 +193,12 @@ def unexpected_action_reply(action, state):
             "choose one of the available investigation leads."
         )
 
-    action_cues = (
-        "investigate", "search", "inspect", "examine", "look", "follow",
-        "read", "check", "ask", "question", "interrogate", "talk", "speak",
-        "confront", "compare", "accuse", "i think", "i believe", "it was",
-        "explore", "enter", "go to", "walk", "cast", "use", "show",
-        "what happened", "who killed", "recap", "summarize", "hint",
-    )
-    has_available_clue_term = any(
-        clue["id"] in state["unlocked_leads"]
-        and any(word in lowered for word in clue["keywords"])
-        for clue in CLUES
-    )
-    if any(cue in lowered for cue in action_cues) or has_available_clue_term:
-        return None
-
-    suspect = next(
-        (
-            person for person in SUSPECTS
-            if any(
-                re.search(rf"\b{re.escape(part.casefold())}\b", lowered)
-                for part in person["name"].split()
-            )
-        ),
-        None,
-    )
-    if "help" in lowered and suspect:
-        return (
-            f"{suspect['name']} looks unsure what you mean. You could ask about "
-            "the night, offer a specific kind of help, or investigate one of the "
-            "leads you've uncovered."
-        )
-
-    return (
-        "I'm not sure how that fits into the investigation. You can question a "
-        "suspect, investigate an unlocked lead, compare facts you've found, or "
-        "make an accusation."
-    )
+    return None
 
 
-# Check the player's accusation against the fixed solution.
-def accusation_result(action, state):
-    lowered = action.casefold()
-    if not any(word in lowered for word in ("accuse", "i think", "i believe", "it was")):
-        return None
-
-    accused = next(
-        (suspect for suspect in SUSPECTS if suspect["name"].casefold() in lowered),
-        None,
-    )
+# Check the player's selected accusation against the fixed solution.
+def accusation_result(suspect_name, state):
+    accused = next((person for person in SUSPECTS if person["name"] == suspect_name), None)
     if accused is None:
         names = ", ".join(suspect["name"] for suspect in SUSPECTS)
         return f"Name one suspect in your accusation: {names}."
@@ -221,6 +213,39 @@ def accusation_result(action, state):
         f"Your accusation against {accused['name']} is wrong. The mystery is closed "
         "for this run. Start a new game to try again."
     )
+
+
+# Classify free-form input by meaning so recap requests need no phrase list.
+def classify_player_intent(action):
+    if client is None:
+        return "setup_key", None
+    if not MODEL_NAME:
+        return "setup_model", None
+    suspect_names = ", ".join(person["name"] for person in SUSPECTS)
+    try:
+        response = client.chat.completions.create(
+            model=MODEL_NAME,
+            messages=[
+                {"role": "system", "content": INTENT_CLASSIFIER_PROMPT},
+                {"role": "system", "content": f"Valid suspect names: {suspect_names}"},
+                {"role": "user", "content": action},
+            ],
+            temperature=0.5,
+            response_format={"type": "json_object"},
+        )
+        content = response.choices[0].message.content if response.choices else None
+        result = json.loads(content or "{}")
+        intent = result.get("intent")
+        valid_intents = {"recap", "investigate", "question_suspect", "suspect_list", "accuse", "clarify", "out_of_scope"}
+        suspect_name = result.get("suspect")
+        if intent not in valid_intents:
+            return None, None
+        if suspect_name not in {person["name"] for person in SUSPECTS}:
+            suspect_name = None
+        return intent, suspect_name
+    except Exception as exc:  # Keep classifier/provider errors from crashing the UI.
+        print(f"Intent classification failed: {type(exc).__name__}: {exc}")
+        return "classification_error", None
 
 
 # Call Groq for narration and return a readable message if setup or the request fails.
@@ -253,8 +278,8 @@ def call_game_master(action, history, state):
         return "The game master could not respond just now. Check your connection and model settings, then try again."
 
 
-# Apply a player action, update case memory, and refresh the chat UI.
-def play_turn(message, history, state):
+# Apply an action, use AI to understand its intent, update memory, and refresh the UI.
+def play_turn(message, history, state, forced_intent=None):
     history = list(history or [])
     state = deepcopy(state or new_game_state())
     action = (message or "").strip()
@@ -267,18 +292,52 @@ def play_turn(message, history, state):
 
     state["turns"] += 1
     history.append({"role": "user", "content": action})
-    unexpected_reply = unexpected_action_reply(action, state)
-    if unexpected_reply:
-        history.append({"role": "assistant", "content": unexpected_reply})
+    unsafe_reply = unsafe_action_reply(action)
+    if unsafe_reply:
+        history.append({"role": "assistant", "content": unsafe_reply})
         return (history, "", state, *lead_button_updates(state))
 
-    record_suspect_question(action, state)
-
-    accusation = accusation_result(action, state)
-    if accusation is not None:
-        reply = accusation
+    if forced_intent:
+        intent, suspect_name = forced_intent, None
     else:
-        clue = discover_clue(action, state)
+        intent, suspect_name = classify_player_intent(action)
+    if intent == "setup_key":
+        reply = "Setup needed: add GROQ_API_KEY to your local .env file, then restart the app."
+    elif intent == "setup_model":
+        reply = "Setup needed: set GROQ_MODEL in your local .env file to a chat model available to your Groq account."
+    elif intent == "classification_error":
+        reply = "I couldn't interpret that action because the AI intent check failed. Please try again or choose a visible lead."
+    elif intent is None:
+        reply = (
+            "I couldn't interpret that action just now. Please try again, or choose "
+            "one of the visible leads."
+        )
+    elif intent == "recap":
+        reply = known_facts_reply(state)
+    elif intent == "suspect_list":
+        roster = "\n".join(
+            f"- **{person['name']}** — {person['public_description']}"
+            for person in SUSPECTS
+        )
+        reply = f"The watch has three suspects in mind:\n{roster}"
+    elif intent == "clarify":
+        reply = (
+            "What would you like to do in the case? You can question a suspect, "
+            "investigate a lead, compare what you know, or make an accusation."
+        )
+    elif intent == "out_of_scope":
+        reply = call_game_master(action, history[:-1], state)
+    elif intent == "accuse":
+        reply = accusation_result(suspect_name, state)
+    else:
+        if intent == "question_suspect":
+            if suspect_name is None:
+                names = ", ".join(person["name"] for person in SUSPECTS)
+                reply = f"Which suspect would you like to question? The suspects are: {names}."
+                history.append({"role": "assistant", "content": reply})
+                return (history, "", state, *lead_button_updates(state))
+            record_suspect_question(suspect_name, state)
+        clue = discover_clue(action, state) if intent == "investigate" else None
         newly_unlocked = []
         if clue:
             for lead in INVESTIGATION_LEADS:
@@ -306,9 +365,9 @@ def reset_game():
     )
 
 
-# Handle a clicked investigation lead as a normal player turn.
+# Handle a clicked investigation lead without spending a classification call.
 def play_lead(action, history, state):
-    return play_turn(action, history, state)
+    return play_turn(action, history, state, forced_intent="investigate")
 
 
 with gr.Blocks(title="mAIstery | Fantasy Murder Mystery") as demo:

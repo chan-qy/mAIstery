@@ -12,7 +12,7 @@ mAIstery is a browser-based fantasy murder mystery where players explore a case,
 
 - Python 3.10 or newer
 - Gradio for the web interface
-- Groq Python SDK and the Groq chat-completions API for AI narration
+- Groq Python SDK and the Groq chat-completions API for intent classification and AI narration
 - `python-dotenv` for loading the API key from `.env`
 
 ## 4. Setup Instructions
@@ -31,8 +31,9 @@ mAIstery is a browser-based fantasy murder mystery where players explore a case,
    ```powershell
    python -m pip install -r requirements.txt
    ```
+4. Obtain a Groq API key and the model from https://console.groq.com/
 
-4. Create the local environment file and add your Groq credentials:
+5. Create the local environment file and add your Groq credentials:
 
    ```powershell
    Copy-Item .env.example .env
@@ -40,13 +41,13 @@ mAIstery is a browser-based fantasy murder mystery where players explore a case,
 
    Edit `.env`, replacing the placeholder values for `GROQ_API_KEY` and `GROQ_MODEL`.
 
-5. Start the application:
+6. Start the application:
 
    ```powershell
    python app.py
    ```
 
-6. Open the local Gradio URL printed in the terminal. Use **Start a new case** to reset the clues and game memory.
+7. Open the local Gradio URL printed in the terminal. Use **Start a new case** to reset the clues and game memory. Ask for a recap in your own words (for example, “what do I know so far?”) to see the clues and suspect statements recorded in the current case. The AI classifies the request by meaning; Python formats the recap directly from the `known_facts` list.
 
 ## 5. Usage Examples
 
@@ -63,7 +64,7 @@ mAIstery is a browser-based fantasy murder mystery where players explore a case,
 ## 6. Known Limitations
 
 - Clue discovery uses keyword matching, so an action phrased with an unrecognized synonym may not find the intended clue; the visible lead buttons are the reliable path.
-- Unclear or out-of-scope actions receive an in-character redirect rather than an improvised scene. The supported action vocabulary is intentionally small.
+- Free-form text is classified by the AI before Python routes it, which adds a small amount of response time. If the classifier is unavailable, the app asks you to retry or choose a visible lead.
 - AI-generated dialogue can vary or misunderstand a question. The clue facts and final culprit are controlled by the application, but dialogue is not fully deterministic.
 - Game progress is kept for the current session and is not saved after restarting the app.
 
