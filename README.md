@@ -72,3 +72,4 @@ mAIstery is a browser-based fantasy murder mystery where players explore a case,
 
 - Save and resume cases with SQLite, keyed by a game/session ID.
 - Add another case or a hint system that can explain connections without giving away the culprit.
+- Add AI-generated room illustrations with clickable clue hotspots controlled by the app.
