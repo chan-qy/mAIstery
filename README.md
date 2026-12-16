@@ -6,7 +6,7 @@
 
 ## 2. Problem Statement
 
-Open-ended AI stories can lose track of evidence or change their answers as the conversation continues. mAIstery keeps the culprit, clues, and game progress in Python while using an AI model for narration and suspect dialogue, giving the player a continuing story with a consistent solution.
+mAIstery is a browser-based fantasy murder mystery where players explore a case, question suspects, and uncover linked clues before accusing someone. The AI narrates the investigation and plays the suspects, while the app tracks what the player has learned and keeps the mystery's culprit and evidence consistent.
 
 ## 3. Technology Stack
 
@@ -68,6 +68,7 @@ Open-ended AI stories can lose track of evidence or change their answers as the 
 ## 6. Known Limitations
 
 - Clue discovery uses keyword matching, so an action phrased with an unrecognized synonym may not find the intended clue; the visible lead buttons are the reliable path.
+- Unclear or out-of-scope actions receive an in-character redirect rather than an improvised scene. The supported action vocabulary is intentionally small.
 - AI-generated dialogue can vary or misunderstand a question. The clue facts and final culprit are controlled by the application, but dialogue is not fully deterministic.
 - Game progress is kept for the current session and is not saved after restarting the app.
 

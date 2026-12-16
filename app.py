@@ -1,6 +1,7 @@
 """mAIstery: an AI-assisted fantasy murder mystery starter app."""
 
 import os
+import re
 from copy import deepcopy
 
 import gradio as gr
@@ -27,6 +28,9 @@ the player makes an accusation or the game state says the case is solved.
 Respond to the player's action in 1-3 short paragraphs. If an action cannot be
 resolved from the supplied facts, ask what they would like to investigate next.
 Never claim that a clue was found unless the application says it was discovered.
+Never narrate the player tasting, licking, eating, drinking, or swallowing evidence.
+Treat unknown substances as potentially dangerous and redirect the player to a
+safe visual inspection without touching or consuming the evidence.
 Maintain each suspect's stated alibi and distinguish confirmed evidence from
 rumor. The records-room door has an automatic spring latch; it is not a sealed
 room. Nightglass is a fictional fantasy poison, not a real substance.
@@ -51,8 +55,8 @@ MODEL_NAME = os.getenv("GROQ_MODEL")
 client = Groq(api_key=API_KEY) if API_KEY else None
 
 
+# Create fresh per-player state so sessions never share progress.
 def new_game_state():
-    """Return fresh per-player state; never share progress between sessions."""
     initial_leads = [lead["id"] for lead in INVESTIGATION_LEADS if lead["requires"] is None]
     return {
         "discovered_clues": [],
@@ -64,8 +68,8 @@ def new_game_state():
     }
 
 
+# Show unlocked leads and disable leads the player has already found.
 def lead_button_updates(state):
-    """Update which investigation buttons are visible and already completed."""
     unlocked = set(state["unlocked_leads"])
     discovered = set(state["discovered_clues"])
     return [
@@ -74,8 +78,8 @@ def lead_button_updates(state):
     ]
 
 
+# Build model context from the player's known facts and unlocked leads.
 def case_context(state):
-    """Build the model context from the player's current knowledge and leads."""
     discovered = set(state["discovered_clues"])
     known_facts = "\n".join(f"- {fact}" for fact in state["known_facts"])
     if not known_facts:
@@ -98,8 +102,8 @@ def case_context(state):
     )
 
 
+# Find an unlocked clue when the player's action matches its keywords.
 def discover_clue(action, state):
-    """Unlock a prewritten clue when the player investigates its keywords."""
     lowered = action.casefold()
     for clue in CLUES:
         if clue["id"] not in state["unlocked_leads"]:
@@ -113,8 +117,8 @@ def discover_clue(action, state):
     return None
 
 
+# Add a suspect's prepared statement after the player asks about them.
 def record_suspect_question(action, state):
-    """Make a suspect's prepared alibi available to the narrator after questioning."""
     lowered = action.casefold()
     question_cues = (
         "question", "ask", "interrogate", "where", "alibi", "what were",
@@ -130,8 +134,71 @@ def record_suspect_question(action, state):
             )
 
 
+# Redirect unclear or out-of-scope text without asking the model to invent a scene.
+def unexpected_action_reply(action, state):
+    lowered = action.casefold()
+    unsafe_evidence_action = re.search(
+        r"\b(lick(?:s|ed|ing)?|tast(?:e|es|ed|ing)|drink(?:s|ing)?|"
+        r"sip(?:s|ped|ping)?|eat(?:s|ing)?|ate|swallow(?:s|ed|ing)?|ingest(?:s|ed|ing)?)\b",
+        lowered,
+    )
+    if unsafe_evidence_action:
+        if any(word in lowered for word in ("mud", "bootprint", "footprint", "tracks", "print")):
+            return (
+                "You wisely avoid tasting the mud. Inspect the bootprint visually "
+                "and follow its direction without touching it."
+            )
+        if any(word in lowered for word in ("cup", "cider", "drink", "poison", "stain")):
+            return (
+                "You wisely avoid tasting unknown evidence. The cider cup may be "
+                "poisoned; inspect it visually or choose the cup investigation lead."
+            )
+        return (
+            "You wisely avoid tasting unknown evidence. Examine it visually or "
+            "choose one of the available investigation leads."
+        )
+
+    action_cues = (
+        "investigate", "search", "inspect", "examine", "look", "follow",
+        "read", "check", "ask", "question", "interrogate", "talk", "speak",
+        "confront", "compare", "accuse", "i think", "i believe", "it was",
+        "explore", "enter", "go to", "walk", "cast", "use", "show",
+        "what happened", "who killed", "recap", "summarize", "hint",
+    )
+    has_available_clue_term = any(
+        clue["id"] in state["unlocked_leads"]
+        and any(word in lowered for word in clue["keywords"])
+        for clue in CLUES
+    )
+    if any(cue in lowered for cue in action_cues) or has_available_clue_term:
+        return None
+
+    suspect = next(
+        (
+            person for person in SUSPECTS
+            if any(
+                re.search(rf"\b{re.escape(part.casefold())}\b", lowered)
+                for part in person["name"].split()
+            )
+        ),
+        None,
+    )
+    if "help" in lowered and suspect:
+        return (
+            f"{suspect['name']} looks unsure what you mean. You could ask about "
+            "the night, offer a specific kind of help, or investigate one of the "
+            "leads you've uncovered."
+        )
+
+    return (
+        "I'm not sure how that fits into the investigation. You can question a "
+        "suspect, investigate an unlocked lead, compare facts you've found, or "
+        "make an accusation."
+    )
+
+
+# Check the player's accusation against the fixed solution.
 def accusation_result(action, state):
-    """Check an explicit accusation against the fixed solution in Python."""
     lowered = action.casefold()
     if not any(word in lowered for word in ("accuse", "i think", "i believe", "it was")):
         return None
@@ -156,8 +223,8 @@ def accusation_result(action, state):
     )
 
 
+# Call Groq for narration and return a readable message if setup or the request fails.
 def call_game_master(action, history, state):
-    """Call the configured AI model and return a clear user-facing error on failure."""
     if client is None:
         return "Setup needed: add GROQ_API_KEY to your local .env file, then restart the app."
     if not MODEL_NAME:
@@ -186,8 +253,8 @@ def call_game_master(action, history, state):
         return "The game master could not respond just now. Check your connection and model settings, then try again."
 
 
+# Apply a player action, update case memory, and refresh the chat UI.
 def play_turn(message, history, state):
-    """Apply one player action, update case memory, and return the chat UI state."""
     history = list(history or [])
     state = deepcopy(state or new_game_state())
     action = (message or "").strip()
@@ -200,6 +267,11 @@ def play_turn(message, history, state):
 
     state["turns"] += 1
     history.append({"role": "user", "content": action})
+    unexpected_reply = unexpected_action_reply(action, state)
+    if unexpected_reply:
+        history.append({"role": "assistant", "content": unexpected_reply})
+        return (history, "", state, *lead_button_updates(state))
+
     record_suspect_question(action, state)
 
     accusation = accusation_result(action, state)
@@ -224,8 +296,8 @@ def play_turn(message, history, state):
     return (history, "", state, *lead_button_updates(state))
 
 
+# Reset the chat and return to the three initial investigation leads.
 def reset_game():
-    """Start a fresh case with only the three initial investigation leads."""
     state = new_game_state()
     return (
         [{"role": "assistant", "content": OPENING_MESSAGE}],
@@ -234,8 +306,8 @@ def reset_game():
     )
 
 
+# Handle a clicked investigation lead as a normal player turn.
 def play_lead(action, history, state):
-    """Run one of the visible investigation options as a normal player turn."""
     return play_turn(action, history, state)
 
 
@@ -254,7 +326,7 @@ with gr.Blocks(title="mAIstery | Fantasy Murder Mystery") as demo:
     action_box = gr.Textbox(
         label="What do you do?",
         placeholder="Ask a suspect a question, investigate a lead, or make an accusation...",
-        lines=2,
+        lines=1,
     )
     gr.Markdown("**Known leads** — choose one to investigate, or type your own action:")
     lead_buttons = []
