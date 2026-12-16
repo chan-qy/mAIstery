@@ -38,7 +38,7 @@ mAIstery is a browser-based fantasy murder mystery where players explore a case,
    Copy-Item .env.example .env
    ```
 
-   Edit `.env`, replacing the placeholder values for `GROQ_API_KEY` and `GROQ_MODEL`. Never commit `.env` or share your API key.
+   Edit `.env`, replacing the placeholder values for `GROQ_API_KEY` and `GROQ_MODEL`.
 
 5. Start the application:
 
